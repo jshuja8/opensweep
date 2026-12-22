@@ -1,0 +1,125 @@
+# OpenSweep
+
+A free, open-source, **safety-first** system cleaner for Windows, macOS and Linux,
+in the spirit of CCleaner's "Custom Clean": it finds temp files, browser caches,
+thumbnail caches, crash dumps, package-manager caches and the Trash/Recycle Bin,
+shows you how much space they use, and removes them only when you confirm.
+
+Pure Python standard library. No telemetry, no ads, no "registry cleaner".
+
+![OpenSweep cleaner](docs/screenshots/cleaner-light.png)
+
+| Dark mode | History |
+|---|---|
+| ![Dark mode](docs/screenshots/cleaner-dark.png) | ![History](docs/screenshots/history-light.png) |
+
+## Download (Windows)
+
+Get **OpenSweep.exe** from the [Releases page](../../releases/latest). It's a single
+file, so there's nothing to install. Double-click it to run.
+
+Windows may show *"Windows protected your PC"* the first time because the app is
+not code-signed yet. Click **More info → Run anyway**. Each release also includes a
+`OpenSweep.exe.sha256` file so you can confirm the download wasn't altered:
+`certutil -hashfile OpenSweep.exe SHA256`.
+
+To include `C:\Windows\Temp`, right-click OpenSweep.exe and choose **Run as administrator**.
+
+## Run from source
+
+```bash
+pip install .            # or: python -m opensweep ...
+opensweep list           # what can be cleaned on this OS
+opensweep scan           # preview; deletes nothing
+opensweep clean          # asks for confirmation, then deletes
+opensweep clean --only chrome_cache,pip_cache --yes --report sweep.json
+opensweep gui            # desktop window (or: python -m opensweep gui)
+```
+
+Useful flags: `--include-optional` (adds rules that are off by default, such as all
+macOS app caches), `--force` (clean a browser cache while the browser is open),
+`--rules my_rules.json` (add your own rules), `--json` (machine-readable scan).
+
+## What it cleans
+
+| Category | Rules |
+|---|---|
+| System | user temp (24h+ old), `/tmp` files you own (Linux), `C:\Windows\Temp` (admin), thumbnail cache, crash dumps / error reports, old macOS logs, Trash / Recycle Bin, all macOS app caches (optional) |
+| Browsers | Chrome, Edge, Brave, Firefox **caches only**: never passwords, cookies, history or sessions |
+| Developer | pip cache, npm cache |
+
+## Safety model
+
+These protections are covered by tests in `tests/`:
+
+1. **Scan and clean are separate steps.** `scan` never deletes; `clean` shows the scan and asks first.
+2. **Only regular files are deleted.** Symlinks are never followed or removed, and the walker never leaves a root.
+3. **Each file is checked again just before deletion.** A file that was swapped for a symlink after the scan is refused.
+4. **Protected locations.** No rule can target `/`, `C:\`, your home folder, Documents/Desktop/Downloads, `C:\Windows`, `Program Files`, etc., or any folder that *contains* your home.
+5. **Age filters** on temp folders, so files an app is using right now are left alone.
+6. **Running-browser check.** A browser's cache is skipped while that browser is open.
+7. **Locked files are skipped**, not forced. Failures are reported.
+8. **Audit log.** `--report` writes a JSON record of every file deleted.
+
+## Architecture
+
+```
+rules.py     declarative Rule objects (data, not code) + JSON loader for custom rules
+safety.py    protected paths, containment checks, admin detection
+scanner.py   Rule -> ScanResult (expands {PLACEHOLDERS}/globs, walks without following links)
+cleaner.py   ScanResult -> CleanResult (re-verifies, deletes, prunes empty folders)
+specials.py  non-folder targets (Windows Recycle Bin via Shell API)
+cli.py/gui.py  thin front-ends over the same engine
+appdata.py   settings + clean history (totals only) in the user's app-data folder
+packaging/   icon, PyInstaller launcher, .exe version info
+```
+
+Custom rule example (`my_rules.json`):
+
+```json
+[{"id": "zoom_logs", "name": "Zoom logs", "category": "Apps",
+  "description": "Zoom logs older than a week",
+  "platforms": ["windows"], "paths": ["{APPDATA}/Zoom/logs"], "min_age_hours": 168}]
+```
+
+## Development
+
+```bash
+pip install -e .[dev]
+pytest
+python -m opensweep gui
+```
+
+## Building OpenSweep.exe
+
+**Automatically on GitHub (recommended).** `.github/workflows/release.yml` builds the
+.exe on a Windows machine at GitHub. It runs the tests first, then checks that the
+built .exe starts (`OpenSweep.exe --selftest`) before publishing it. To make a release:
+
+```bash
+# 1. bump __version__ in opensweep/__init__.py and version in pyproject.toml
+git commit -am "Release 0.2.0"
+git tag v0.2.0
+git push origin main --tags
+```
+
+About five minutes later, the Releases page has `OpenSweep.exe` attached. To get a test
+build without a release, open the **Actions** tab, pick *Build OpenSweep.exe* and click
+**Run workflow**. The .exe appears under that run's *Artifacts*.
+
+**On your own PC.** Double-click `build_exe.bat` (or run it from a terminal in this
+folder). The result is `dist\OpenSweep.exe`.
+
+The app icon is generated by `packaging/make_icon.py` (needs `pip install pillow`).
+
+## Known limitations
+
+- The GUI and the Windows Recycle Bin handler still need testing on real Windows and macOS machines.
+- PyInstaller-built apps are sometimes flagged by antivirus heuristics until they build a reputation. Code signing fixes this (see the CS445 guide's release sprint).
+- macOS may block access to `~/.Trash` and some caches until the terminal or app has *Full Disk Access*. Those items show up as unreadable; nothing breaks.
+- Safari, browser cookies and history, and "registry cleaning" are out of scope on purpose (see CS445 guide).
+
+## License
+
+MIT. "CCleaner" is a trademark of its owner. OpenSweep is an independent project
+and is not affiliated with it.
